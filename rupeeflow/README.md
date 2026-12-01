@@ -2,6 +2,12 @@
 
 Plain **HTML + CSS + Bootstrap 5 + jQuery** app. No Node, no build step, no bundler.
 
+## Login
+The app asks for a password every time it is opened (blurred modal). The username is fixed: `Aravinthan S`.
+The password is checked by your Google Apps Script against the **Credentials** sheet of the linked spreadsheet
+(created automatically; edit that cell to change the password). The first run asks once for the Apps Script URL.
+After updating Code.gs: Deploy -> Manage deployments -> Edit -> New version -> Deploy.
+
 ## Responsive behaviour
 Fully responsive from 320px phones to wide desktops (no horizontal page scroll at any width):
 - **< 992px**: sidebar becomes an off-canvas menu (hamburger); header actions collapse (icon-only *Add Expense* on phones).

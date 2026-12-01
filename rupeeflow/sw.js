@@ -1,5 +1,5 @@
 /* RupeeFlow service worker — offline support (precache + font caching) */
-const CACHE_VERSION = 'rupeeflow-v2';
+const CACHE_VERSION = 'rupeeflow-v3';
 const FONT_CACHE = 'rupeeflow-fonts-v1';
 
 const PRECACHE = [
@@ -11,6 +11,7 @@ const PRECACHE = [
   'js/data.js',
   'js/sheets-notifications.js',
   'js/views.js',
+  'js/login.js',
   'js/app.js',
   'vendor/jquery/jquery.min.js',
   'vendor/bootstrap/bootstrap.min.css',

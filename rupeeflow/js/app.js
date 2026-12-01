@@ -605,6 +605,7 @@ async function handlePushSheet() {
 $(function () {
   applyTheme(theme);
   renderApp();
+  initLoginGate();
 
   // Register Service Worker
   try {

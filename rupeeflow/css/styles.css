@@ -862,3 +862,70 @@ canvas {
     line-height: 1.25;
   }
 }
+
+/* ==========================================================================
+   Login gate (blurred modal)
+   ========================================================================== */
+body.rf-locked {
+  overflow: hidden;
+}
+
+.rf-login-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background-color: rgba(10, 10, 20, 0.45);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  backdrop-filter: blur(16px) saturate(120%);
+  overflow-y: auto;
+}
+
+html:not(.dark) .rf-login-overlay {
+  background-color: rgba(245, 245, 250, 0.5);
+}
+
+.rf-login-overlay.d-none {
+  display: none !important;
+}
+
+.rf-login-card {
+  width: 100%;
+  max-width: 400px;
+  margin: auto;
+  padding: 1.5rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: var(--shadow-sidebar);
+}
+
+.rf-login-card .input-group-text.rf-input,
+.rf-login-eye {
+  color: var(--text-muted);
+}
+
+.rf-login-card input[readonly] {
+  opacity: 0.85;
+  cursor: not-allowed;
+}
+
+.rf-login-error {
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.75rem;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-error);
+  background-color: var(--accent-error-container);
+  border-radius: 10px;
+}
+
+@media (max-width: 575.98px) {
+  .rf-login-card {
+    padding: 1.25rem;
+  }
+}

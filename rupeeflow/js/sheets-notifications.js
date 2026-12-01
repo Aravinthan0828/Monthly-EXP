@@ -54,3 +54,14 @@ function sendBrowserNotification(title, body) {
     return false;
   }
 }
+
+async function loginWithSheet(scriptUrl, username, password) {
+  const res = await fetch(scriptUrl.trim(), {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: 'login', username, password }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}

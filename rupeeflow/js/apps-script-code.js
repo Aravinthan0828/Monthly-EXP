@@ -9,6 +9,14 @@ const CODE_GS_SOURCE = `/**
  * 5. Set "Execute as": Me, and "Who has access": Anyone.
  * 6. Click Deploy, authorize permissions, and copy the Web app URL.
  * 7. Paste that URL into RupeeFlow -> "Connect Google Sheet".
+ *
+ * Login:
+ * - A "Credentials" sheet is created automatically with the columns
+ *   username | password (default row: Aravinthan S / Ar@0828).
+ * - RupeeFlow asks for this password every time the app is opened.
+ *   Change the password by editing the cell in the "Credentials" sheet.
+ * - After updating this script, use Deploy -> Manage deployments -> Edit ->
+ *   Version: New version -> Deploy, so the app can use the new login check.
  */
 
 var SHEET_NAMES = {
@@ -19,8 +27,11 @@ var SHEET_NAMES = {
   TRANSACTIONS: 'Transactions',
   LOANS: 'Loans',
   GOALS: 'Goals',
-  META: 'Meta'
+  META: 'Meta',
+  CREDENTIALS: 'Credentials'
 };
+
+var DEFAULT_LOGIN = { username: 'Aravinthan S', password: 'Ar@0828' };
 
 function getOrCreateSheet_(ss, name, headers) {
   var sheet = ss.getSheetByName(name);
@@ -48,6 +59,23 @@ function initializeWorkbook_(ss) {
   getOrCreateSheet_(ss, SHEET_NAMES.LOANS, ['id', 'name', 'lender', 'category', 'mandateCode', 'monthlyEmi', 'dueDay', 'principalTotal', 'principalRemaining', 'interestRate', 'tenureMonths', 'paidMonths', 'channel', 'accentColor', 'clearedMonths']);
   getOrCreateSheet_(ss, SHEET_NAMES.GOALS, ['id', 'name', 'kind', 'category', 'targetAmount', 'currentAmount', 'monthlyContribution', 'institution', 'expectedReturnPct', 'nextDueDate']);
   getOrCreateSheet_(ss, SHEET_NAMES.META, ['key', 'value']);
+
+  var cred = getOrCreateSheet_(ss, SHEET_NAMES.CREDENTIALS, ['username', 'password']);
+  if (cred.getLastRow() < 2) {
+    cred.getRange(2, 1, 1, 2).setNumberFormat('@').setValues([[DEFAULT_LOGIN.username, DEFAULT_LOGIN.password]]);
+  }
+}
+
+function checkLogin_(ss, username, password) {
+  var cred = ss.getSheetByName(SHEET_NAMES.CREDENTIALS);
+  if (!cred || cred.getLastRow() < 2) return false;
+  var rows = cred.getRange(2, 1, cred.getLastRow() - 1, 2).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === String(username).trim() && String(rows[i][1]) === String(password)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function readSheetObjects_(sheet) {
@@ -259,6 +287,13 @@ function doPost(e) {
     var body = JSON.parse(raw);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     initializeWorkbook_(ss);
+
+    if (body.action === 'login') {
+      return jsonResponse_({
+        ok: true,
+        authenticated: checkLogin_(ss, body.username || '', body.password || '')
+      });
+    }
 
     if (body.action === 'syncState' && body.state) {
       var st = body.state;

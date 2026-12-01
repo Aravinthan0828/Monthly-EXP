@@ -28,7 +28,7 @@
     <!-- App styles -->
     <link rel="stylesheet" href="css/styles.css" />
   </head>
-  <body>
+  <body class="rf-locked">
     <!-- Desktop Fixed Sidebar -->
     <aside class="rf-sidebar d-none d-lg-flex" id="rf-sidebar-desktop" aria-label="Primary Sidebar"></aside>
 
@@ -350,6 +350,47 @@
       </div>
     </div>
 
+    <!-- Login Gate (blurred modal shown every time the app is opened) -->
+    <div id="rf-login-overlay" class="rf-login-overlay" role="dialog" aria-modal="true" aria-labelledby="rf-login-title">
+      <div class="rf-login-card">
+        <div class="d-flex align-items-center gap-3 mb-4">
+          <div class="rf-brand-icon"><i class="bi bi-wallet2 fs-5"></i></div>
+          <div class="min-w-0">
+            <h2 class="h5 font-display fw-bold mb-0" id="rf-login-title">RupeeFlow</h2>
+            <div class="rf-text-muted small">Sign in to open your treasury</div>
+          </div>
+        </div>
+
+        <form id="rf-login-form" autocomplete="off" novalidate>
+          <label class="rf-label-xs d-block mb-1" for="rf-login-user">Username</label>
+          <div class="input-group mb-3">
+            <span class="input-group-text rf-input"><i class="bi bi-person-fill"></i></span>
+            <input type="text" id="rf-login-user" class="form-control rf-input" value="Aravinthan S" readonly />
+          </div>
+
+          <label class="rf-label-xs d-block mb-1" for="rf-login-pass">Password</label>
+          <div class="input-group mb-3">
+            <span class="input-group-text rf-input"><i class="bi bi-lock-fill"></i></span>
+            <input type="password" id="rf-login-pass" class="form-control rf-input" placeholder="Enter password" autocomplete="current-password" required />
+            <button type="button" class="btn rf-input rf-login-eye" id="rf-login-eye" aria-label="Show password"><i class="bi bi-eye"></i></button>
+          </div>
+
+          <div id="rf-login-url-wrap" class="mb-3 d-none">
+            <label class="rf-label-xs d-block mb-1" for="rf-login-url">Google Sheet (Apps Script) URL</label>
+            <input type="url" id="rf-login-url" class="form-control rf-input font-mono-tabular" placeholder="https://script.google.com/macros/s/.../exec" />
+            <div class="rf-text-muted mt-1" style="font-size: 11px;">One-time setup: your password is checked against the <strong>Credentials</strong> sheet of this spreadsheet.</div>
+          </div>
+
+          <div id="rf-login-error" class="rf-login-error d-none" role="alert"></div>
+
+          <button type="submit" id="rf-login-submit" class="rf-btn-primary w-100 py-2 d-flex align-items-center justify-content-center gap-2">
+            <span class="spinner-border spinner-border-sm d-none" id="rf-login-spinner" aria-hidden="true"></span>
+            <span id="rf-login-submit-label">Unlock</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
     <!-- Offline Indicator -->
     <div id="rf-offline-banner" class="position-fixed bottom-0 start-0 m-3 px-3 py-2 rounded-3 small fw-semibold rf-text-error d-none" style="z-index: 1080; background: var(--bg-surface); border: 1px solid var(--accent-error);">
       Offline Mode — Changes saved locally
@@ -374,6 +415,7 @@
     <script src="js/data.js"></script>
     <script src="js/sheets-notifications.js"></script>
     <script src="js/views.js"></script>
+    <script src="js/login.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>
