@@ -2,6 +2,7 @@ const STORAGE_KEY = 'rupeeflow_finance_state_v3';
 const SHEETS_KEY = 'rupeeflow_sheets_config_v1';
 const NOTIF_KEY = 'rupeeflow_notif_settings_v1';
 const THEME_KEY = 'rupeeflow_theme_v1';
+const SYNC_BASE_KEY = 'rupeeflow_sync_base_v1';
 
 function loadInitialState() {
   try {
@@ -40,6 +41,8 @@ function loadSheetsConfig() {
     spreadsheetName: '',
     autoSync: true,
     lastSyncedAt: null,
+    revision: null,
+    dirty: false,
   };
 }
 
@@ -144,38 +147,289 @@ function persistAll() {
   }
 }
 
-function scheduleAutoSync() {
-  if (!sheetsConfig.scriptUrl || !sheetsConfig.autoSync) return;
-  if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => {
-    try {
-      syncStatus = 'syncing';
-      syncError = null;
-      renderAppShell();
-      const res = await pushStateToSheet(sheetsConfig.scriptUrl, state);
+// ---------------------------------------------------------------------------
+// Multi-device sync (APK / PWA / browser all share the Google Sheet)
+//  - every local change marks the device "dirty" and is pushed (debounced)
+//  - the sheet keeps a revision number; a device that is behind pulls first and
+//    merges (3-way, per record) instead of overwriting the other device
+//  - the app re-checks the sheet when opened, resumed, back online and every 25s
+// ---------------------------------------------------------------------------
+let syncInFlight = false;
+let pendingResync = false;
+let localVersion = 0; // bumps on every local change
+const SYNC_POLL_MS = 25000;
+
+function stableStringify(v) {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v)
+      .filter((k) => v[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(v[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+function loadSyncBase() {
+  try {
+    const raw = localStorage.getItem(SYNC_BASE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function saveSyncBase(snapshot) {
+  try {
+    localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore
+  }
+}
+
+function normalizeRemoteState(remote) {
+  return {
+    ...remote,
+    months: remote.months || [],
+    budgetsByMonth: remote.budgetsByMonth || {},
+    staticCommitments:
+      remote.staticCommitments && remote.staticCommitments.length > 0
+        ? remote.staticCommitments
+        : DEFAULT_STATIC_COMMITMENTS.map((s) => ({ ...s, completedMonths: [] })),
+    borrowLend: remote.borrowLend || [],
+    loans: remote.loans || [],
+    goals: remote.goals || [],
+    transactions: remote.transactions || [],
+    activeMonthKey: remote.activeMonthKey || (remote.months && remote.months[0] && remote.months[0].key) || getCurrentMonthInfo().key,
+  };
+}
+
+// Record-level 3-way merge: base = last synced copy, local = this device, remote = sheet.
+function mergeRecords(base, local, remote, keyFn) {
+  const sig = stableStringify;
+  const bMap = new Map((base || []).map((x) => [keyFn(x), x]));
+  const lMap = new Map((local || []).map((x) => [keyFn(x), x]));
+  const merged = new Map((remote || []).map((x) => [keyFn(x), x]));
+  lMap.forEach((l, k) => {
+    const b = bMap.get(k);
+    if (!b || sig(b) !== sig(l)) merged.set(k, l); // added / edited here
+  });
+  bMap.forEach((_b, k) => {
+    if (!lMap.has(k)) merged.delete(k); // deleted here
+  });
+  const out = [];
+  lMap.forEach((_l, k) => {
+    if (merged.has(k)) out.push(merged.get(k));
+  });
+  merged.forEach((v, k) => {
+    if (!lMap.has(k)) out.push(v); // added on the other device
+  });
+  return out;
+}
+
+function mergeStates(base, local, remote) {
+  const b = base || { months: [], budgetsByMonth: {}, staticCommitments: [], borrowLend: [], transactions: [], loans: [], goals: [] };
+  const byId = (x) => x.id;
+  const months = mergeRecords(b.months, local.months, remote.months, (m) => m.key);
+
+  const budgetsByMonth = {};
+  const monthKeys = new Set([
+    ...Object.keys(b.budgetsByMonth || {}),
+    ...Object.keys(local.budgetsByMonth || {}),
+    ...Object.keys(remote.budgetsByMonth || {}),
+  ]);
+  monthKeys.forEach((mk) => {
+    const merged = mergeRecords(
+      (b.budgetsByMonth || {})[mk],
+      (local.budgetsByMonth || {})[mk],
+      (remote.budgetsByMonth || {})[mk],
+      (x) => x.category
+    );
+    if (merged.length > 0) budgetsByMonth[mk] = merged;
+  });
+
+  const activeMonthKey = months.some((m) => m.key === local.activeMonthKey)
+    ? local.activeMonthKey
+    : (months[0] && months[0].key) || local.activeMonthKey;
+
+  return {
+    ...remote,
+    activeMonthKey,
+    months,
+    budgetsByMonth,
+    staticCommitments: mergeRecords(b.staticCommitments, local.staticCommitments, remote.staticCommitments, byId),
+    borrowLend: mergeRecords(b.borrowLend, local.borrowLend, remote.borrowLend, byId),
+    transactions: mergeRecords(b.transactions, local.transactions, remote.transactions, byId),
+    loans: mergeRecords(b.loans, local.loans, remote.loans, byId),
+    goals: mergeRecords(b.goals, local.goals, remote.goals, byId),
+    lastSavedAt: new Date().toISOString(),
+  };
+}
+
+function isLocalStatePristine() {
+  return (
+    state.transactions.length === 0 &&
+    state.loans.length === 0 &&
+    state.goals.length === 0 &&
+    state.borrowLend.length === 0
+  );
+}
+
+function userIsBusyEditing() {
+  if ($('.modal.show').length > 0) return true;
+  const a = document.activeElement;
+  return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $(a).closest('#rf-main').length > 0);
+}
+
+function applyRemoteState(next, revision, toastMsg) {
+  state = next;
+  sheetsConfig = { ...sheetsConfig, revision, lastSyncedAt: new Date().toISOString() };
+  saveSyncBase(normalizeRemoteState(next));
+  persistAll();
+  renderApp();
+  if (toastMsg) showToast(toastMsg);
+}
+
+async function syncNow({ initial = false } = {}) {
+  if (!sheetsConfig.scriptUrl || syncInFlight) return;
+  if (!initial && !sheetsConfig.autoSync) return;
+  if ($('body').hasClass('rf-locked')) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const url = sheetsConfig.scriptUrl;
+  syncInFlight = true;
+  let showSyncing = false;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const neverSynced = sheetsConfig.revision === null || sheetsConfig.revision === undefined;
+      const dirty = !!sheetsConfig.dirty;
+
+      let remoteRev;
+      let remoteFull = null;
+      if (neverSynced) {
+        remoteFull = await pullStateFromSheet(url);
+        if (!remoteFull.ok) throw new Error(remoteFull.error || 'Failed to read Google Sheet');
+        remoteRev = Number(remoteFull.revision) || 0;
+      } else {
+        const ping = await pingAppsScript(url);
+        if (!ping.ok) throw new Error(ping.error || 'Failed to reach Google Sheet');
+        remoteRev = Number(ping.revision) || 0;
+      }
+
+      // First sync on this device: adopt the sheet unless this device holds real data the sheet lacks.
+      if (neverSynced) {
+        const useRemote = remoteFull.hasData && (remoteRev > 0 || isLocalStatePristine());
+        if (useRemote) {
+          if (userIsBusyEditing()) return;
+          const remoteState = normalizeRemoteState(remoteFull.state);
+          const next = dirty ? mergeStates(null, state, remoteState) : remoteState;
+          applyRemoteState(next, remoteRev, 'Loaded latest data from Google Sheet');
+          if (!dirty) return;
+          sheetsConfig = { ...sheetsConfig, dirty: true };
+          continue;
+        }
+        sheetsConfig = { ...sheetsConfig, revision: remoteRev, dirty: true };
+        persistAll();
+        continue;
+      }
+
+      const localRev = Number(sheetsConfig.revision);
+
+      if (remoteRev > localRev) {
+        if (userIsBusyEditing()) return;
+        const full = remoteFull || (await pullStateFromSheet(url));
+        if (!full.ok) throw new Error(full.error || 'Failed to read Google Sheet');
+        const remoteState = normalizeRemoteState(full.state);
+        const rev = Number(full.revision) || remoteRev;
+        if (!dirty) {
+          applyRemoteState(remoteState, rev, 'Updated from another device');
+          return;
+        }
+        const merged = mergeStates(loadSyncBase(), state, remoteState);
+        applyRemoteState(merged, rev, 'Merged changes from another device');
+        sheetsConfig = { ...sheetsConfig, dirty: true };
+        continue; // push the merged result
+      }
+
+      if (remoteRev < localRev) {
+        // Sheet was reset/restored: this device is the source of truth again.
+        sheetsConfig = { ...sheetsConfig, revision: remoteRev, dirty: true };
+        persistAll();
+        continue;
+      }
+
+      if (!dirty) return; // already up to date
+
+      if (!showSyncing) {
+        showSyncing = true;
+        syncStatus = 'syncing';
+        syncError = null;
+        renderAppShell();
+      }
+      const pushedVersion = localVersion;
+      const pushedState = state;
+      const res = await pushStateToSheet(url, pushedState, localRev);
       if (res.ok) {
         sheetsConfig = {
           ...sheetsConfig,
           spreadsheetName: res.spreadsheetName || sheetsConfig.spreadsheetName,
           lastSyncedAt: res.syncedAt || new Date().toISOString(),
+          revision: res.revision !== undefined ? Number(res.revision) : localRev,
+          dirty: localVersion !== pushedVersion, // edited while the push was running -> push again
         };
+        saveSyncBase(normalizeRemoteState(pushedState));
         syncStatus = 'idle';
-      } else {
-        syncStatus = 'error';
-        syncError = res.error || 'Failed to sync with Google Sheet';
+        syncError = null;
+        persistAll();
+        renderAppShell();
+        return;
       }
-    } catch (err) {
-      syncStatus = 'error';
-      syncError = err instanceof Error ? err.message : 'Network error syncing Google Sheet';
+      if (res.conflict) {
+        continue; // someone else saved first: loop pulls + merges, then pushes again
+      }
+      throw new Error(res.error || 'Failed to sync with Google Sheet');
     }
+    throw new Error('Could not settle sync after several tries');
+  } catch (err) {
+    syncStatus = 'error';
+    syncError = err instanceof Error ? err.message : 'Network error syncing Google Sheet';
     persistAll();
     renderAppShell();
+  } finally {
+    syncInFlight = false;
+    if (syncStatus === 'syncing') {
+      syncStatus = 'idle';
+      renderAppShell();
+    }
+    if (pendingResync) {
+      pendingResync = false;
+      setTimeout(() => syncNow(), 200);
+    }
+  }
+}
+
+function scheduleAutoSync() {
+  if (!sheetsConfig.scriptUrl) return;
+  localVersion += 1;
+  sheetsConfig = { ...sheetsConfig, dirty: true }; // remember unsynced edits even if sync fails / is paused
+  persistAll();
+  if (!sheetsConfig.autoSync) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    if (syncInFlight) pendingResync = true;
+    else syncNow();
   }, 800);
 }
 
 function mutateState(updater, skipSync = false) {
+  const next = updater(state);
+  // Stamp new transactions with the date + time they were logged (shows in the sheet).
+  if (Array.isArray(next.transactions)) {
+    next.transactions = next.transactions.map((t) => (t.createdAt ? t : { ...t, createdAt: nowStamp() }));
+  }
   state = {
-    ...updater(state),
+    ...next,
     lastSavedAt: new Date().toISOString(),
   };
   persistAll();
@@ -580,13 +834,16 @@ async function handlePushSheet() {
     syncStatus = 'syncing';
     syncError = null;
     renderAppShell();
-    const res = await pushStateToSheet(sheetsConfig.scriptUrl, state);
+    const res = await pushStateToSheet(sheetsConfig.scriptUrl, state); // manual push: overwrite the sheet
     if (res.ok) {
       sheetsConfig = {
         ...sheetsConfig,
         spreadsheetName: res.spreadsheetName || sheetsConfig.spreadsheetName,
         lastSyncedAt: res.syncedAt || new Date().toISOString(),
+        revision: res.revision !== undefined ? Number(res.revision) : sheetsConfig.revision,
+        dirty: false,
       };
+      saveSyncBase(normalizeRemoteState(state));
       syncStatus = 'idle';
       showToast('Synced all data to Google Sheet');
     } else {
@@ -635,8 +892,20 @@ $(function () {
     else $('#rf-offline-banner').removeClass('d-none');
   };
   syncOnlineIndicator();
-  window.addEventListener('online', syncOnlineIndicator);
+  window.addEventListener('online', () => {
+    syncOnlineIndicator();
+    syncNow();
+  });
   window.addEventListener('offline', syncOnlineIndicator);
+
+  // Keep every device (APK / PWA / browser) in step with the sheet
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') syncNow();
+  });
+  window.addEventListener('focus', () => syncNow());
+  setInterval(() => {
+    if (document.visibilityState === 'visible') syncNow();
+  }, SYNC_POLL_MS);
 
   // Navigation & Global Triggers (Delegated jQuery)
   $(document).on('click', '[data-nav]', function () {
@@ -1143,7 +1412,7 @@ $(function () {
           months: nextMonths,
           budgetsByMonth: nextBudgets,
           transactions: prev.transactions.map((t) =>
-            t.id === existingId ? { id: existingId, monthKey, title, subtitle, category, amount, date, paymentMethod, type } : t
+            t.id === existingId ? { ...t, id: existingId, monthKey, title, subtitle, category, amount, date, paymentMethod, type } : t
           ),
         };
       }
@@ -1271,7 +1540,10 @@ $(function () {
           ...sheetsConfig,
           spreadsheetName: res.spreadsheetName || sheetsConfig.spreadsheetName,
           lastSyncedAt: new Date().toISOString(),
+          revision: Number(res.revision) || 0,
+          dirty: false,
         };
+        saveSyncBase(normalizeRemoteState(state));
         syncStatus = 'idle';
         persistAll();
         renderApp();
@@ -1293,7 +1565,7 @@ $(function () {
   });
 
   $(document).on('click', '#sheets-disconnect-btn', () => {
-    sheetsConfig = { scriptUrl: '', spreadsheetName: '', autoSync: true, lastSyncedAt: null };
+    sheetsConfig = { scriptUrl: '', spreadsheetName: '', autoSync: true, lastSyncedAt: null, revision: null, dirty: false };
     syncError = null;
     persistAll();
     renderAppShell();

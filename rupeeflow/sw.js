@@ -1,5 +1,5 @@
 /* RupeeFlow service worker — offline support (precache + font caching) */
-const CACHE_VERSION = 'rupeeflow-v3';
+const CACHE_VERSION = 'rupeeflow-v4';
 const FONT_CACHE = 'rupeeflow-fonts-v1';
 
 const PRECACHE = [
@@ -65,14 +65,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin: cache-first, fall back to network; navigations fall back to index.html offline
+  // Same-origin: network-first (so updated files reach every device), cache as offline fallback
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then(
-        (hit) =>
-          hit ||
-          fetch(req).catch(() => (req.mode === 'navigate' ? caches.match('index.html') : undefined))
-      )
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('index.html') : undefined))
+        )
     );
   }
 });

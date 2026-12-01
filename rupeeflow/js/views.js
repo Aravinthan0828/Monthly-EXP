@@ -550,7 +550,7 @@ function renderDashboardView(state, sheetsConfig, syncStatus, uiState) {
   const openBorrowCount = state.borrowLend.filter((b) => !b.settled).length;
 
   const lastSyncedStr = sheetsConfig.lastSyncedAt
-    ? new Date(sheetsConfig.lastSyncedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+    ? new Date(sheetsConfig.lastSyncedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
     : 'Not synced yet';
 
   return `

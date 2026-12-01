@@ -137,6 +137,7 @@ function initLoginGate() {
         renderAppShell();
       }
       unlockApp();
+      if (typeof syncNow === 'function') syncNow({ initial: true });
       return;
     }
 

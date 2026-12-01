@@ -8,6 +8,12 @@ The password is checked by your Google Apps Script against the **Credentials** s
 (created automatically; edit that cell to change the password). The first run asks once for the Apps Script URL.
 After updating Code.gs: Deploy -> Manage deployments -> Edit -> New version -> Deploy.
 
+## Multi-device sync (APK + browser) and timestamps
+- Every device pulls from the sheet when opened, resumed, back online, and every 25 s; edits are pushed ~1 s after you make them.
+- The sheet keeps a `revision` (Meta tab). A device that is behind pulls and merges per record instead of overwriting.
+- Each sheet row has `updatedAt` (date + time, India time); Transactions also have `createdAt`; Meta has `lastSyncedAt` / `lastSyncedBy`; the `SyncLog` tab lists every sync with time and device.
+- After updating files: re-paste `google-apps-script/Code.gs` and Deploy -> Manage deployments -> Edit -> New version -> Deploy.
+
 ## Responsive behaviour
 Fully responsive from 320px phones to wide desktops (no horizontal page scroll at any width):
 - **< 992px**: sidebar becomes an off-canvas menu (hamburger); header actions collapse (icon-only *Add Expense* on phones).

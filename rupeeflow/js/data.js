@@ -21,6 +21,13 @@ const DEFAULT_STATIC_COMMITMENTS = [
   { id: 'sc-canara', title: 'Canara Bank loan', category: 'Canara Loan', amount: 3300, completedMonths: [] },
 ];
 
+// "2026-12-01 14:37:05" in the device's local time (written to the sheet as date + time).
+function nowStamp() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function formatINR(amount, decimals = 0) {
   const num = Number(amount) || 0;
   const abs = Math.abs(num);
